@@ -21,19 +21,12 @@ const LOCAL_CHANGE_HOLD = 1000;
 // polling can run every 50ms, dial values don't need to be asked that often
 const POLL_MIN_INTERVAL = 250;
 
-// fast turning multiplies the step: ticks of one dial closer together than ACCEL_WINDOW
-// in the same direction build up a streak, and every tick of it adds gain to the factor
-const ACCEL_WINDOW = 150;
-const ACCELERATION = {
-	off: { gain: 0, max: 1 },
-	light: { gain: 0.5, max: 5 },
-	strong: { gain: 1, max: 20 },
-};
-const ACCEL_CHOICES = [
-	{ id: 'off', label: 'Off' },
-	{ id: 'light', label: 'Light (up to 5x)' },
-	{ id: 'strong', label: 'Strong (up to 20x)' },
-];
+// fast turning multiplies the step by how quickly the ticks of a dial come in (the surface may drop
+// ticks when turning fast, so the speed is taken from the time between them): ticks ACCEL_FAST
+// apart get the full factor, ACCEL_SLOW and slower none, with a curve in between that keeps slow
+// turns precise
+const ACCEL_FAST = 30;
+const ACCEL_SLOW = 250;
 
 const SENSITIVITY_CHOICES = [
 	{ id: 'toggle', label: 'Toggle fine/coarse' },
@@ -231,11 +224,12 @@ module.exports = {
 				isVisible: isStep,
 			},
 			{
-				type: 'dropdown',
-				label: 'Acceleration (bigger steps when turning fast)',
+				type: 'number',
+				label: 'Acceleration: max. step multiplier when turning fast (1 = off)',
 				id: 'accel',
-				default: 'light',
-				choices: ACCEL_CHOICES,
+				default: 10,
+				min: 1,
+				max: 100,
 				isVisible: isStep,
 			},
 		];
@@ -254,20 +248,26 @@ module.exports = {
 	// how many steps one tick is worth right now; actions saved before acceleration existed stay at 1
 	accelerationFactor(opt) {
 		let self = this;
-		let curve = ACCELERATION[opt.accel] || ACCELERATION.off;
-		if (curve.gain == 0) return 1;
+		let max = parseFloat(opt.accel);
+		if (isNaN(max) || max <= 1) return 1;
 		if (!self.DIAL_ACCEL) self.DIAL_ACCEL = {};
 		let key = (opt.dial + '').trim() || 'default';
 		let now = Date.now();
 		let state = self.DIAL_ACCEL[key];
-		if (state && state.mode == opt.mode && now - state.at < ACCEL_WINDOW) {
-			state.streak++;
+		let gap = state ? now - state.at : Infinity;
+		if (!state || state.mode != opt.mode || gap >= ACCEL_SLOW) {
+			// first tick, a pause or a change of direction starts slow again
+			state = self.DIAL_ACCEL[key] = { mode: opt.mode, gap: ACCEL_SLOW };
 		} else {
-			state = self.DIAL_ACCEL[key] = { mode: opt.mode, streak: 0 };
+			// smoothed over the last ticks so the speed doesn't jump around
+			state.gap = (state.gap + gap) / 2;
 		}
 		state.at = now;
-		return Math.min(curve.max, 1 + Math.floor(state.streak * curve.gain));
+		let speed = Math.min(1, Math.max(0, (ACCEL_SLOW - state.gap) / (ACCEL_SLOW - ACCEL_FAST)));
+		// whole multiples keep pixel and degree steps on whole numbers
+		return Math.round(1 + (Math.min(max, 100) - 1) * speed * speed);
 	},
+
 
 	registerDial(dial) {
 		let self = this;
@@ -706,7 +706,7 @@ module.exports = {
 			{
 				actionId: actionId,
 				options: Object.assign(
-					{ mode: mode, value: 0, step_fine: fine, step_coarse: coarse, dial: dial, accel: 'light' },
+					{ mode: mode, value: 0, step_fine: fine, step_coarse: coarse, dial: dial, accel: 10 },
 					options
 				),
 			},
