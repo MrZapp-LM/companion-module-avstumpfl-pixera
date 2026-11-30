@@ -21,6 +21,20 @@ const LOCAL_CHANGE_HOLD = 1000;
 // polling can run every 50ms, dial values don't need to be asked that often
 const POLL_MIN_INTERVAL = 250;
 
+// fast turning multiplies the step: ticks of one dial closer together than ACCEL_WINDOW
+// in the same direction build up a streak, and every tick of it adds gain to the factor
+const ACCEL_WINDOW = 150;
+const ACCELERATION = {
+	off: { gain: 0, max: 1 },
+	light: { gain: 0.5, max: 5 },
+	strong: { gain: 1, max: 20 },
+};
+const ACCEL_CHOICES = [
+	{ id: 'off', label: 'Off' },
+	{ id: 'light', label: 'Light (up to 5x)' },
+	{ id: 'strong', label: 'Strong (up to 20x)' },
+];
+
 const SENSITIVITY_CHOICES = [
 	{ id: 'toggle', label: 'Toggle fine/coarse' },
 	{ id: 'fine', label: 'Fine' },
@@ -216,6 +230,14 @@ module.exports = {
 				default: 'dial1',
 				isVisible: isStep,
 			},
+			{
+				type: 'dropdown',
+				label: 'Acceleration (bigger steps when turning fast)',
+				id: 'accel',
+				default: 'light',
+				choices: ACCEL_CHOICES,
+				isVisible: isStep,
+			},
 		];
 	},
 
@@ -226,7 +248,25 @@ module.exports = {
 		let coarse = dial && self.DIAL_SENSITIVITY[dial] == 'coarse';
 		let step = parseFloat(coarse ? opt.step_coarse : opt.step_fine);
 		if (isNaN(step)) step = parseFloat(opt.step); //actions saved before fine/coarse existed
-		return Math.abs(step) || 0;
+		return (Math.abs(step) || 0) * self.accelerationFactor(opt);
+	},
+
+	// how many steps one tick is worth right now; actions saved before acceleration existed stay at 1
+	accelerationFactor(opt) {
+		let self = this;
+		let curve = ACCELERATION[opt.accel] || ACCELERATION.off;
+		if (curve.gain == 0) return 1;
+		if (!self.DIAL_ACCEL) self.DIAL_ACCEL = {};
+		let key = (opt.dial + '').trim() || 'default';
+		let now = Date.now();
+		let state = self.DIAL_ACCEL[key];
+		if (state && state.mode == opt.mode && now - state.at < ACCEL_WINDOW) {
+			state.streak++;
+		} else {
+			state = self.DIAL_ACCEL[key] = { mode: opt.mode, streak: 0 };
+		}
+		state.at = now;
+		return Math.min(curve.max, 1 + Math.floor(state.streak * curve.gain));
 	},
 
 	registerDial(dial) {
@@ -665,7 +705,10 @@ module.exports = {
 		let step = (mode) => [
 			{
 				actionId: actionId,
-				options: Object.assign({ mode: mode, value: 0, step_fine: fine, step_coarse: coarse, dial: dial }, options),
+				options: Object.assign(
+					{ mode: mode, value: 0, step_fine: fine, step_coarse: coarse, dial: dial, accel: 'light' },
+					options
+				),
 			},
 		];
 		let valueOptions = self.dialValueOptions(actionId, options, dial);
