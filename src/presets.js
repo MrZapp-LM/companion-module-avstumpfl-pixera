@@ -1,0 +1,163 @@
+const { combineRgb } = require('@companion-module/base');
+
+const WHITE = combineRgb(255, 255, 255);
+const BLACK = combineRgb(0, 0, 0);
+const GREY = combineRgb(40, 40, 40);
+const GREEN = combineRgb(0, 160, 0);
+const YELLOW = combineRgb(220, 170, 0);
+const RED = combineRgb(200, 0, 0);
+const BLUE = combineRgb(0, 120, 220);
+
+// Presets are generated from what was discovered in the running Pixera project,
+// so they are rebuilt whenever timelines, cues or live systems change.
+module.exports = {
+	initPresets() {
+		let self = this;
+		let presets = {};
+
+		const button = (category, name, text, actions, feedbacks, style) => ({
+			type: 'button',
+			category: category,
+			name: name,
+			style: Object.assign(
+				{ text: text, size: 'auto', color: WHITE, bgcolor: GREY },
+				style || {}
+			),
+			steps: [{ down: actions, up: [] }],
+			feedbacks: feedbacks || [],
+		});
+		const transport = (handle, mode) => ({
+			actionId: 'timeline_transport',
+			options: { mode: mode, timelinename_state: handle },
+		});
+		const isState = (name, state, bgcolor, color) => ({
+			feedbackId: 'timeline_transport_is',
+			options: { timeline: name, state: String(state) },
+			style: { bgcolor: bgcolor, color: color || WHITE },
+		});
+
+		// every transport button shows the timeline's state: green play, amber pause, red stop
+		const allStates = (name) => [
+			isState(name, 1, GREEN),
+			isState(name, 2, YELLOW, BLACK),
+			isState(name, 3, RED),
+		];
+
+		for (let tl of self.getTimelines()) {
+			if (!tl.nameKnown || !tl.varId) continue;
+			let cat = 'Timeline: ' + tl.name;
+			let v = (suffix) => '$(pixera:' + tl.varId + '_' + suffix + ')';
+			let key = tl.varId;
+
+			presets[key + '_play'] = button(cat, 'Play', tl.name + '\\nPLAY', [transport(tl.handle, 1)], allStates(tl.name));
+			presets[key + '_pause'] = button(cat, 'Pause', tl.name + '\\nPAUSE', [transport(tl.handle, 2)], allStates(tl.name));
+			presets[key + '_stop'] = button(cat, 'Stop', tl.name + '\\nSTOP', [transport(tl.handle, 3)], allStates(tl.name));
+			presets[key + '_toggle'] = button(
+				cat,
+				'Play / Pause toggle',
+				tl.name + '\\n' + v('state'),
+				[transport(tl.handle, 4)],
+				allStates(tl.name)
+			);
+			presets[key + '_prev_cue'] = button(cat, 'Previous Cue', '< PREV\\n' + v('cue'), [
+				{
+					actionId: 'timeline_prev_cue',
+					options: {
+						timelinename_prev: tl.handle,
+						timelinename_prev_ignore: false,
+						timelinename_prev_blend: false,
+						blend_name_frames: 60,
+					},
+				},
+			]);
+			presets[key + '_next_cue'] = button(cat, 'Next Cue', 'NEXT >\\n' + v('next_cue'), [
+				{
+					actionId: 'timeline_next_cue',
+					options: {
+						timelinename_next: tl.handle,
+						timelinename_next_ignore: false,
+						timelinename_next_blend: false,
+						blend_name_frames: 60,
+					},
+				},
+			]);
+			presets[key + '_timecode'] = button(
+				cat,
+				'Timecode display',
+				v('timecode_short'),
+				[],
+				allStates(tl.name),
+				{ bgcolor: BLACK }
+			);
+			presets[key + '_countdown'] = button(
+				cat,
+				'Countdown to next cue',
+				v('countdown_short'),
+				[],
+				[],
+				{ bgcolor: BLACK }
+			);
+			presets[key + '_cue_display'] = button(
+				cat,
+				'Current / next cue display',
+				v('cue') + '\\n> ' + v('next_cue'),
+				[],
+				[],
+				{ size: '14', bgcolor: BLACK }
+			);
+
+			// one button per cue, lit while the cue is current (blue) or next (amber)
+			let cueCat = 'Cues: ' + tl.name;
+			let seen = {};
+			for (let cue of self.getTimelineCues(tl)) {
+				if (!cue.name || seen[cue.name]) continue;
+				seen[cue.name] = true;
+				let label = cue.numberFormatted !== '' && cue.numberFormatted !== undefined ? cue.numberFormatted + ' ' : '';
+				presets[key + '_cue_' + cue.handle] = button(
+					cueCat,
+					'Go to cue ' + cue.name,
+					label + cue.name,
+					[
+						{
+							actionId: 'goto_cue_name',
+							options: { timelinename_cuename: tl.handle, cue_name: cue.name },
+						},
+					],
+					[
+						{
+							feedbackId: 'cue_is_next',
+							options: { timeline: tl.name, cue: cue.name },
+							style: { bgcolor: YELLOW, color: BLACK },
+						},
+						{
+							feedbackId: 'cue_active',
+							options: { timeline: tl.name, cue: cue.name },
+							style: { bgcolor: BLUE, color: WHITE },
+						},
+					]
+				);
+			}
+		}
+
+		for (let ls of self.CHOICES_LIVESYSTEMNAME || []) {
+			let varId = (self.LIVESYSTEM_VARIDS || {})[ls.id];
+			if (!ls.label || !varId) continue;
+			presets[varId + '_status'] = button(
+				'Live Systems',
+				'Status ' + ls.label,
+				ls.label + '\\n$(pixera:' + varId + '_state)',
+				[],
+				[
+					{
+						feedbackId: 'livesystem_connected',
+						options: { livesystem: ls.id },
+						style: { bgcolor: GREEN, color: WHITE },
+					},
+				],
+				{ size: '14', bgcolor: RED }
+			);
+		}
+
+		self.setPresetDefinitions(presets);
+	},
+};
