@@ -1,6 +1,6 @@
 {
 	"name": "avstumpfl-pixera",
-	"version": "3.3.0",
+	"version": "4.0.0",
 	"main": "index.js",
 	"scripts": {
 		"package": "companion-module-build",
