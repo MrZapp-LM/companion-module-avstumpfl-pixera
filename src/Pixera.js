@@ -12,6 +12,8 @@ const RX_TIMEOUT = 8000;
 const CONNECT_GRACE = 30000;
 const REBUILD_BACKOFF_MAX = 60000;
 const DISCOVERY_RETRY = 15000;
+// Pixera does not announce renamed timelines, so names are re-read at this rate
+const NAME_CHECK_INTERVAL = 5000;
 
 class Pixera {
 	constructor(instance, config) {
@@ -375,6 +377,14 @@ class Pixera {
 				handle: tl.handle,
 			});
 			if (parseInt(tl.timelineTransport) !== 1) this.requestPosition(tl.handle);
+		}
+		if (now - (this.lastNameCheck || 0) >= NAME_CHECK_INTERVAL) {
+			this.lastNameCheck = now;
+			for (let tl of self.getTimelines()) {
+				this.sendParams(77, 'Pixera.Timelines.Timeline.getAttributes', {
+					handle: tl.handle,
+				});
+			}
 		}
 		if (!self.config.polling) {
 			for (let i = 0; i < self.CHOICES_LIVESYSTEMHANDLE.length; i++) {
@@ -1314,6 +1324,22 @@ class Pixera {
 						self.updateTimelineVariables(tl);
 						self.checkFeedbacks('timeline_positions');
 						if (cuesChanged) self.checkFeedbacks('cue_active', 'cue_is_next');
+					}
+					break;
+				case 77: //Pixera.Timelines.Timeline.getAttributes (rename check)
+					{
+						let result = jsonData.result;
+						let tl = self.findTimelineByHandle(jsonData.context ? jsonData.context.handle : null);
+						if (!tl || result == null || result.name === undefined) break;
+						if (tl.name === result.name && tl.fps == result.fps) break;
+						tl.name = result.name;
+						tl.fps = result.fps;
+						tl.nameKnown = true;
+						for (let choice of self.CHOICES_TIMELINENAME) {
+							if (choice.id == tl.handle) choice.label = result.name;
+						}
+						self.updateTimelineVariables(tl);
+						self.scheduleRefresh();
 					}
 					break;
 				case 76: //Pixera.Timelines.Cue.getTimeline -> reload that timeline's cues

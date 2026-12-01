@@ -17,10 +17,16 @@ module.exports = {
 		if (name === undefined || name === null || name === '') return undefined;
 		return this.getTimelines().find((tl) => tl.name == name);
 	},
-	getTimelineNameChoices() {
+	// feedback options hold either a timeline handle (rename-safe, current
+	// dropdown) or a timeline name (typed by hand, or older buttons)
+	findTimeline(value) {
+		if (value === undefined || value === null || value === '') return undefined;
+		return this.findTimelineByHandle(value) || this.findTimelineByName(value);
+	},
+	getTimelineChoices() {
 		return this.getTimelines()
 			.filter((tl) => tl.nameKnown)
-			.map((tl) => ({ id: tl.name, label: tl.name }));
+			.map((tl) => ({ id: String(tl.handle), label: tl.name }));
 	},
 	getTimelineCues(tl) {
 		if (!tl || !tl.cues) return [];
@@ -127,6 +133,8 @@ module.exports = {
 				continue;
 			}
 			tl.varId = 'tl_' + unique(this.slugify(tl.name) || 'timeline');
+			// fixed per timeline: survives renames and reordering
+			tl.idVarId = 'tl_' + tl.handle;
 		}
 		this.LIVESYSTEM_VARIDS = {};
 		for (let ls of this.CHOICES_LIVESYSTEMNAME || []) {
@@ -142,26 +150,30 @@ module.exports = {
 			{ variableId: 'timeline_count', name: 'Number of timelines' },
 			{ variableId: 'selected_timeline', name: 'Name(s) of the selected timeline(s)' },
 		];
+		const timelineDefs = (prefix, n) => [
+			{ variableId: prefix + '_name', name: n + ': name' },
+			{ variableId: prefix + '_state', name: n + ': transport state (Play/Pause/Stop)' },
+			{ variableId: prefix + '_state_id', name: n + ': transport state (1 Play, 2 Pause, 3 Stop)' },
+			{ variableId: prefix + '_timecode', name: n + ': current timecode HH:MM:SS:FF' },
+			{ variableId: prefix + '_timecode_short', name: n + ': current timecode without leading zero hours/minutes' },
+			{ variableId: prefix + '_frames', name: n + ': current position in frames' },
+			{ variableId: prefix + '_countdown', name: n + ': countdown HH:MM:SS:FF' },
+			{ variableId: prefix + '_countdown_short', name: n + ': countdown without leading zero hours/minutes' },
+			{ variableId: prefix + '_cue', name: n + ': current cue name' },
+			{ variableId: prefix + '_cue_number', name: n + ': current cue number' },
+			{ variableId: prefix + '_next_cue', name: n + ': next cue name' },
+			{ variableId: prefix + '_next_cue_number', name: n + ': next cue number' },
+			{ variableId: prefix + '_cue_count', name: n + ': number of cues' },
+			{ variableId: prefix + '_opacity', name: n + ': opacity (0-1)' },
+			{ variableId: prefix + '_fps', name: n + ': frames per second' },
+		];
 		for (let tl of this.getTimelines()) {
 			if (!tl.varId) continue;
-			let n = tl.name;
-			defs.push(
-				{ variableId: tl.varId + '_name', name: n + ': name' },
-				{ variableId: tl.varId + '_state', name: n + ': transport state (Play/Pause/Stop)' },
-				{ variableId: tl.varId + '_state_id', name: n + ': transport state (1 Play, 2 Pause, 3 Stop)' },
-				{ variableId: tl.varId + '_timecode', name: n + ': current timecode HH:MM:SS:FF' },
-				{ variableId: tl.varId + '_timecode_short', name: n + ': current timecode without leading zero hours/minutes' },
-				{ variableId: tl.varId + '_frames', name: n + ': current position in frames' },
-				{ variableId: tl.varId + '_countdown', name: n + ': countdown HH:MM:SS:FF' },
-				{ variableId: tl.varId + '_countdown_short', name: n + ': countdown without leading zero hours/minutes' },
-				{ variableId: tl.varId + '_cue', name: n + ': current cue name' },
-				{ variableId: tl.varId + '_cue_number', name: n + ': current cue number' },
-				{ variableId: tl.varId + '_next_cue', name: n + ': next cue name' },
-				{ variableId: tl.varId + '_next_cue_number', name: n + ': next cue number' },
-				{ variableId: tl.varId + '_cue_count', name: n + ': number of cues' },
-				{ variableId: tl.varId + '_opacity', name: n + ': opacity (0-1)' },
-				{ variableId: tl.varId + '_fps', name: n + ': frames per second' }
-			);
+			defs.push(...timelineDefs(tl.varId, tl.name));
+		}
+		for (let tl of this.getTimelines()) {
+			if (!tl.idVarId) continue;
+			defs.push(...timelineDefs(tl.idVarId, tl.name + ' (by ID)'));
 		}
 		for (let ls of this.CHOICES_LIVESYSTEMNAME || []) {
 			let varId = this.LIVESYSTEM_VARIDS[ls.id];
@@ -192,7 +204,11 @@ module.exports = {
 	},
 	timelineVariableValues(tl) {
 		if (!tl || !tl.varId) return {};
-		let p = tl.varId;
+		let values = this.timelineValuesFor(tl, tl.varId);
+		if (tl.idVarId) Object.assign(values, this.timelineValuesFor(tl, tl.idVarId));
+		return values;
+	},
+	timelineValuesFor(tl, p) {
 		let cur = this.CUES[tl.currentCue];
 		let next = this.CUES[tl.nextCue];
 		let opacity = tl.opacity === undefined || tl.opacity === null ? '' : Math.round(Number(tl.opacity) * 1000) / 1000;

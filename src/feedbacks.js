@@ -5,11 +5,11 @@ const two = (value) => (value < 10 ? '0' : '') + value.toString();
 module.exports = {
 	initFeedbacks() {
 		let self = this;
-		const timelineChoices = self.getTimelineNameChoices();
+		const timelineChoices = self.getTimelineChoices();
 		const defaultTimeline = timelineChoices.length > 0 ? timelineChoices[0].id : '';
 
-		// timeline is chosen by name: names survive a project reload, handles may not.
-		// allowCustom keeps older buttons working, which stored a typed name here.
+		// timeline is stored by its Pixera handle, which survives renames and reordering.
+		// allowCustom keeps older buttons working, which stored a typed timeline name here.
 		const timelineOption = (id, label) => ({
 			type: 'dropdown',
 			label: label || 'Timeline',
@@ -78,7 +78,7 @@ module.exports = {
 					},
 				],
 				callback: (feedback) => {
-					let tl = self.findTimelineByName(feedback.options.timeline);
+					let tl = self.findTimeline(feedback.options.timeline);
 					return !!tl && String(tl.timelineTransport) === String(feedback.options.state);
 				},
 			},
@@ -96,7 +96,7 @@ module.exports = {
 					{ type: 'textinput', label: 'Cue Name', id: 'cue', default: '' },
 				],
 				callback: (feedback) => {
-					let tl = self.findTimelineByName(feedback.options.timeline);
+					let tl = self.findTimeline(feedback.options.timeline);
 					let cue = self.CUES[tl ? tl.currentCue : null];
 					return !!cue && cue.name == feedback.options.cue;
 				},
@@ -114,7 +114,7 @@ module.exports = {
 					{ type: 'textinput', label: 'Cue Name', id: 'cue', default: '' },
 				],
 				callback: (feedback) => {
-					let tl = self.findTimelineByName(feedback.options.timeline);
+					let tl = self.findTimeline(feedback.options.timeline);
 					let cue = self.CUES[tl ? tl.nextCue : null];
 					return !!cue && cue.name == feedback.options.cue;
 				},
@@ -152,7 +152,7 @@ module.exports = {
 					{ type: 'colorpicker', label: 'Stop: Background color', id: 'stop_bg', default: combineRgb(255, 0, 0) },
 				],
 				callback: (feedback) => {
-					let tl = self.findTimelineByName(feedback.options.timelinename_feedback);
+					let tl = self.findTimeline(feedback.options.timelinename_feedback);
 					if (!tl) return {};
 					switch (parseInt(tl.timelineTransport)) {
 						case 1:
@@ -170,7 +170,7 @@ module.exports = {
 				name: 'Change Text from Timeline Timecode',
 				options: [timelineOption('timelinename_feedback', 'Timeline Name'), partOption],
 				callback: (feedback) => {
-					let tl = self.findTimelineByName(feedback.options.timelinename_feedback);
+					let tl = self.findTimeline(feedback.options.timelinename_feedback);
 					if (!tl) return {};
 					return { text: timecodePart(tl.timelinePositions, tl.fps, feedback.options.show_label) };
 				},
@@ -180,7 +180,7 @@ module.exports = {
 				name: 'Change Text from Timeline Countdown',
 				options: [timelineOption('timelinename_feedback', 'Timeline Name'), partOption],
 				callback: (feedback) => {
-					let tl = self.findTimelineByName(feedback.options.timelinename_feedback);
+					let tl = self.findTimeline(feedback.options.timelinename_feedback);
 					if (!tl) return {};
 					return { text: timecodePart(tl.timelineCountdowns, tl.fps, feedback.options.show_label) };
 				},

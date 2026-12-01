@@ -15,6 +15,8 @@ Per timeline (the name is turned into lowercase with `_`, e.g. timeline "Main Sh
 * `$(pixera:tl_main_show_next_cue)` / `_next_cue_number`: next cue
 * `_cue_count`, `_opacity` (refreshed every 2 s), `_fps`, `_name`
 
+Every timeline variable also exists with the timeline's Pixera ID (handle) instead of its name, e.g. `$(pixera:tl_6511533668781846_timecode_short)`. These keep working when the timeline is renamed or reordered, and the presets use them. Renames are picked up within 5 seconds. The handle is shown in Pixera via right-click > Copy Handle to Clipboard.
+
 Per live system (e.g. "Server A" becomes `ls_server_a`): `_state`, `_connected`.
 
 General: `connected`, `api_revision`, `timeline_count`, `selected_timeline`.
@@ -22,7 +24,7 @@ General: `connected`, `api_revision`, `timeline_count`, `selected_timeline`.
 ** Presets
 Generated from the connected project and rebuilt when timelines or cues change:
 * **Timeline: <name>**: Play, Pause, Stop, Play/Pause toggle, Previous/Next cue, timecode, countdown and current/next cue displays
-* **Cues: <name>**: one "go to cue" button per cue, blue while it is the current cue and amber while it is next
+* **GoTo Cues: <name>**: a Next Cue button (blends over 50 frames), then one "go to cue" button per cue, blue while it is the current cue and amber while it is next
 * **Live Systems**: a status button per live system
 
 ** Implemented Commands

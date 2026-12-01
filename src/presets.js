@@ -36,30 +36,34 @@ module.exports = {
 			style: { bgcolor: bgcolor, color: color || WHITE },
 		});
 
-		// every transport button shows the timeline's state: green play, amber pause, red stop
+		// transport buttons show the timeline's state: green play, amber pause, red stop
 		const allStates = (name) => [
 			isState(name, 1, GREEN),
 			isState(name, 2, YELLOW, BLACK),
 			isState(name, 3, RED),
 		];
+		// play and pause buttons skip the red stop colour
+		const playPauseStates = (name) => [isState(name, 1, GREEN), isState(name, 2, YELLOW, BLACK)];
 
 		for (let tl of self.getTimelines()) {
-			if (!tl.nameKnown || !tl.varId) continue;
+			if (!tl.nameKnown || !tl.idVarId) continue;
 			let cat = 'Timeline: ' + tl.name;
-			let v = (suffix) => '$(pixera:' + tl.varId + '_' + suffix + ')';
-			let key = tl.varId;
+			// text and feedbacks follow the timeline's handle, so renames update the buttons
+			let v = (suffix) => '$(pixera:' + tl.idVarId + '_' + suffix + ')';
+			let key = tl.idVarId;
+			let ref = String(tl.handle);
 
-			presets[key + '_play'] = button(cat, 'Play', tl.name + '\\nPLAY', [transport(tl.handle, 1)], allStates(tl.name));
-			presets[key + '_pause'] = button(cat, 'Pause', tl.name + '\\nPAUSE', [transport(tl.handle, 2)], allStates(tl.name));
-			presets[key + '_stop'] = button(cat, 'Stop', tl.name + '\\nSTOP', [transport(tl.handle, 3)], allStates(tl.name));
+			presets[key + '_play'] = button(cat, 'Play', v('name') + '\\nPLAY', [transport(tl.handle, 1)], playPauseStates(ref));
+			presets[key + '_pause'] = button(cat, 'Pause', v('name') + '\\nPAUSE', [transport(tl.handle, 2)], playPauseStates(ref));
+			presets[key + '_stop'] = button(cat, 'Stop', v('name') + '\\nSTOP', [transport(tl.handle, 3)], allStates(ref));
 			presets[key + '_toggle'] = button(
 				cat,
 				'Play / Pause toggle',
-				tl.name + '\\n' + v('state'),
+				v('name') + '\\n' + v('state'),
 				[transport(tl.handle, 4)],
-				allStates(tl.name)
+				allStates(ref)
 			);
-			presets[key + '_prev_cue'] = button(cat, 'Previous Cue', '< PREV\\n' + v('cue'), [
+			presets[key + '_prev_cue'] = button(cat, 'Previous Cue', v('name') + '\\n< PREV\\n' + v('cue'), [
 				{
 					actionId: 'timeline_prev_cue',
 					options: {
@@ -70,23 +74,23 @@ module.exports = {
 					},
 				},
 			]);
-			presets[key + '_next_cue'] = button(cat, 'Next Cue', 'NEXT >\\n' + v('next_cue'), [
-				{
-					actionId: 'timeline_next_cue',
-					options: {
-						timelinename_next: tl.handle,
-						timelinename_next_ignore: false,
-						timelinename_next_blend: false,
-						blend_name_frames: 60,
-					},
+			// next cue blends over 50 frames by default
+			const nextCueBlend = {
+				actionId: 'timeline_next_cue',
+				options: {
+					timelinename_next: tl.handle,
+					timelinename_next_ignore: false,
+					timelinename_next_blend: true,
+					blend_name_frames: '50',
 				},
-			]);
+			};
+			presets[key + '_next_cue'] = button(cat, 'Next Cue (blend 50 frames)', v('name') + '\\nNEXT >\\n' + v('next_cue'), [nextCueBlend]);
 			presets[key + '_timecode'] = button(
 				cat,
 				'Timecode display',
 				v('timecode_short'),
 				[],
-				allStates(tl.name),
+				allStates(ref),
 				{ bgcolor: BLACK }
 			);
 			presets[key + '_countdown'] = button(
@@ -107,7 +111,10 @@ module.exports = {
 			);
 
 			// one button per cue, lit while the cue is current (blue) or next (amber)
-			let cueCat = 'Cues: ' + tl.name;
+			let cueCat = 'GoTo Cues: ' + tl.name;
+			presets[key + '_goto_next_cue'] = button(cueCat, 'Next Cue (blend 50 frames)', v('name') + '\\nNEXT >\\n' + v('next_cue'), [
+				nextCueBlend,
+			]);
 			let seen = {};
 			for (let cue of self.getTimelineCues(tl)) {
 				if (!cue.name || seen[cue.name]) continue;
@@ -126,12 +133,12 @@ module.exports = {
 					[
 						{
 							feedbackId: 'cue_is_next',
-							options: { timeline: tl.name, cue: cue.name },
+							options: { timeline: ref, cue: cue.name },
 							style: { bgcolor: YELLOW, color: BLACK },
 						},
 						{
 							feedbackId: 'cue_active',
-							options: { timeline: tl.name, cue: cue.name },
+							options: { timeline: ref, cue: cue.name },
 							style: { bgcolor: BLUE, color: WHITE },
 						},
 					]
