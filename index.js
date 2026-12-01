@@ -4,6 +4,8 @@ const Pixera = require('./src/Pixera')
 const config = require('./src/config')
 const actions = require('./src/actions')
 const feedbacks = require('./src/feedbacks')
+const variables = require('./src/variables')
+const presets = require('./src/presets')
 
 class PixeraInstance extends InstanceBase {
 		constructor(internal) {
@@ -14,6 +16,8 @@ class PixeraInstance extends InstanceBase {
 				...config,
 				...actions,
 				...feedbacks,
+				...variables,
+				...presets,
 			})
 		}
 
@@ -45,6 +49,9 @@ class PixeraInstance extends InstanceBase {
 		self.CHOICES_CUENAME = [];
 		self.CHOICES_CUEHANDLE = [];
 		self.CHOICES_FADELIST = [];
+		self.SELECTEDTIMELINES = [];
+		self.CUES = {};
+		self.LIVESYSTEM_VARIDS = {};
 
 		self.INDEX_LIVESYSTEM = 0;
 		self.INDEX_STUDIOCAMERA = 0;
@@ -52,7 +59,18 @@ class PixeraInstance extends InstanceBase {
 		self.INDEX_RESOURCE = 0;
 		self.INDEX_RESOURCEFOLDER = 0;
 
+		self.initFeedbacks();
+		self.initVariableDefinitions();
+		self.initPresets();
 		await self.configUpdated(config);
+	}
+
+	async destroy() {
+		this.cancelRefresh();
+		if (this.pixera) {
+			this.pixera.destroy();
+			delete this.pixera;
+		}
 	}
 
 	async configUpdated(config) {
@@ -64,6 +82,7 @@ class PixeraInstance extends InstanceBase {
 
 		self.PIXERA_LINK_UP = false;
 		self.LIVESYSTEM_STATE = {};
+		self.setVars({ connected: 'false' });
 
 		if(config){
 			self.config = config;

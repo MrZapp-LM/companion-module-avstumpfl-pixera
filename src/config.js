@@ -32,11 +32,24 @@ module.exports = {
 				regex: Regex.PORT,
 			},
 			{
+				type: 'dropdown',
+				id: 'monitoring_mode',
+				label: 'State updates',
+				tooltip:
+					'Push: Pixera sends transport and cue changes the moment they happen. Poll only: the older behaviour, everything arrives with the polling below.',
+				width: 6,
+				default: 'onlyDiscrete',
+				choices: [
+					{ id: 'onlyDiscrete', label: 'Push transport/cue changes (recommended)' },
+					{ id: 'none', label: 'Poll only (legacy)' },
+				],
+			},
+			{
 				type: 'checkbox',
 				id: 'polling',
-				label: 'Enable Polling feedbacks?',
-				width: 4,
-				default: false,
+				label: 'Poll timecode and countdown (needed for timecode/countdown/cue variables and feedbacks)',
+				width: 12,
+				default: true,
 			},
       		{
 				type: 'dropdown',
@@ -44,7 +57,7 @@ module.exports = {
 				id: 'polling_rate',
 				isVisible: (configValues) => configValues.polling === true,
 				width: 6,
-				default: 50,
+				default: 100,
 				choices: [
 					{ id: 50, label: '50ms' },
 					{ id: 100, label: '100ms' },

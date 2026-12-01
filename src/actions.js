@@ -147,7 +147,7 @@ module.exports = {
 									'Pixera.Timelines.Timeline.toggleTransport',
 									{
 										handle: parseInt(
-											self.CHOICES_TIMELINEFEEDBACK[k]['handle']
+											self.CHOICES_TIMELINEFEEDBACK[i]['handle']
 										),
 									}
 								);

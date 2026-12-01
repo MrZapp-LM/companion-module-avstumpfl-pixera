@@ -1,8 +1,9 @@
 {
 	"name": "avstumpfl-pixera",
-	"version": "3.2.3",
+	"version": "4.0.0",
 	"main": "index.js",
 	"scripts": {
+		"package": "companion-module-build",
 		"test": "echo \"Error: no test specified\" && exit 1"
 	},
 	"license": "MIT",
@@ -11,12 +12,12 @@
 		"url": "git+https://github.com/bitfocus/companion-module-avstumpfl-pixera.git"
 	},
 	"dependencies": {
-		"@companion-module/base": "~1.4.3",
+		"@companion-module/base": "~1.14.1",
 		"lodash": "~4.18.1",
 		"xml2js": "~0.5.0"
 	},
 	"devDependencies": {
-		"@companion-module/tools": "^2.8.0",
+		"@companion-module/tools": "^2.9.1",
 		"@types/jest": "~29.4.0",
 		"@types/lodash": "~4.14.190",
 		"@types/node": "~18.13.0",
