@@ -1,10 +1,10 @@
 // reply ids used by the transform requests, handled through dials.handleDialReply
-const ID_PARAM_GETVALUE = 67;
-const ID_LAYER_GETNODES = 69;
-const ID_NODE_GETNAME = 70;
-const ID_NODE_GETPARAMETERS = 71;
-const ID_PARAM_GETNAME = 72;
-const ID_NODE_GETVALUES = 73;
+const ID_PARAM_GETVALUE = 105;
+const ID_LAYER_GETNODES = 106;
+const ID_NODE_GETNAME = 107;
+const ID_NODE_GETPARAMETERS = 108;
+const ID_PARAM_GETNAME = 109;
+const ID_NODE_GETVALUES = 110;
 
 // the layer's nodes as named in the timeline UI, each with x/y/z parameters below it
 // (Pixera shows "Size" instead of "Scale" when that is set in the general settings)
@@ -31,7 +31,7 @@ function round(value) {
 	return Math.round(value * 1000) / 1000;
 }
 
-module.exports = {
+export default {
 	resetTransformState() {
 		let self = this;
 		//"layer:kind:axis" -> {layer, kind, axis, value, pending, requested, localAt, active}
@@ -72,6 +72,8 @@ module.exports = {
 						id: 'mode',
 						default: 'increase',
 						choices: MODE_CHOICES,
+						// value and steps show or hide by it
+						disableAutoExpression: true,
 					},
 					{
 						type: 'number',
@@ -81,7 +83,7 @@ module.exports = {
 						min: -100000,
 						max: 100000,
 						step: 0.001,
-						isVisible: (options) => options.mode == 'set',
+						isVisibleExpression: "$(options:mode) == 'set'",
 					},
 					...self.stepOptions('', transform.fine, transform.coarse),
 				],
@@ -566,7 +568,7 @@ module.exports = {
 		return list;
 	},
 
-	selectedTransformPresets(category) {
+	selectedTransformPresets() {
 		let self = this;
 		let presets = {};
 		let dials = [
@@ -582,7 +584,6 @@ module.exports = {
 			options['layer_' + self.SELECTED] = self.SELECTED;
 			let axisLabel = dial.axis == 'all' ? '' : ' ' + dial.axis;
 			presets['selected_' + dial.kind + '_' + dial.axis.toLowerCase() + '_dial'] = self.dialPreset(
-				category,
 				'Selected ' + transform.label.replace(' (Scale)', '') + axisLabel,
 				'selected_' + dial.kind + '_' + (dial.axis == 'all' ? 'x' : dial.axis.toLowerCase()),
 				'',
@@ -597,7 +598,7 @@ module.exports = {
 		return presets;
 	},
 
-	transformPresets(category, timeline, layer) {
+	transformPresets(timeline, layer) {
 		let self = this;
 		let presets = {};
 		let name = self.LAYER_INFO[layer].name;
@@ -615,7 +616,6 @@ module.exports = {
 			options['layer_' + timeline] = layer;
 			let axisLabel = dial.axis == 'all' ? '' : ' ' + dial.axis;
 			presets['layer_' + dial.kind + '_' + dial.axis.toLowerCase() + '_dial_' + layer] = self.dialPreset(
-				category,
 				name + ' ' + transform.label.replace(' (Scale)', '') + axisLabel,
 				prefix + '_' + dial.kind + '_' + (dial.variableAxis || dial.axis).toLowerCase(),
 				'',

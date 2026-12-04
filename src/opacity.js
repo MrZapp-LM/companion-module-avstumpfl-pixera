@@ -1,8 +1,8 @@
-const { combineRgb } = require('@companion-module/base');
+import { combineRgb } from '@companion-module/base';
 
 // reply ids used by the opacity requests, handled through dials.handleDialReply
-const ID_LAYER_GETOPACITY = 63;
-const ID_TIMELINE_GETOPACITY = 64;
+const ID_LAYER_GETOPACITY = 103;
+const ID_TIMELINE_GETOPACITY = 104;
 
 const MODE_CHOICES = [
 	{ id: 'set', label: 'Set to value' },
@@ -35,7 +35,7 @@ function newState() {
 	return { opacity: null, pending: [], requested: false, localAt: 0, active: false };
 }
 
-module.exports = {
+export default {
 	resetOpacityState() {
 		let self = this;
 		//timeline handle -> {opacity, pending, requested, localAt}
@@ -55,7 +55,7 @@ module.exports = {
 			min: 0,
 			max: 100,
 			step: 0.1,
-			isVisible: (options) => options.mode == 'set',
+			isVisibleExpression: "$(options:mode) == 'set'",
 		};
 
 		actions.timeline_opacity_adjust = {
@@ -76,6 +76,8 @@ module.exports = {
 					id: 'mode',
 					default: 'increase',
 					choices: MODE_CHOICES,
+					// value and steps show or hide by it
+					disableAutoExpression: true,
 				},
 				valueOption,
 				...self.stepOptions(' (%)', 1, 10),
@@ -106,6 +108,8 @@ module.exports = {
 					id: 'mode',
 					default: 'increase',
 					choices: MODE_CHOICES,
+					// value and steps show or hide by it
+					disableAutoExpression: true,
 				},
 				valueOption,
 				...self.stepOptions(' (%)', 1, 10),
@@ -145,10 +149,10 @@ module.exports = {
 							{ id: 'timeline', label: 'Timeline' },
 							{ id: 'layer', label: 'Layer' },
 						],
+						// the layer dropdowns only show for a layer
+						disableAutoExpression: true,
 					},
-					...self.timelineLayerOptions(
-						(options, data) => options.target == 'layer' && options.timeline == data.timeline
-					),
+					...self.timelineLayerOptions("$(options:target) == 'layer'"),
 					{
 						type: 'dropdown',
 						label: 'Condition',
@@ -362,8 +366,8 @@ module.exports = {
 
 	pollOpacity() {
 		let self = this;
-		for (let i = 0; i < self.CHOICES_TIMELINEFEEDBACK.length; i++) {
-			self.requestTimelineOpacity(self.CHOICES_TIMELINEFEEDBACK[i]['handle']);
+		for (let timeline of self.getTimelines()) {
+			self.requestTimelineOpacity(timeline.handle);
 		}
 		for (let handle in self.LAYER_OPACITY) {
 			if (self.LAYER_OPACITY[handle].active) {
@@ -441,12 +445,8 @@ module.exports = {
 
 	timelineOpacityVariableId(handle) {
 		let self = this;
-		for (let i = 0; i < self.CHOICES_TIMELINEFEEDBACK.length; i++) {
-			if (self.CHOICES_TIMELINEFEEDBACK[i]['handle'] == handle) {
-				return 'timeline_opacity_' + self.safeId(self.CHOICES_TIMELINEFEEDBACK[i]['name']);
-			}
-		}
-		return null;
+		let timeline = self.findTimelineByHandle(handle);
+		return timeline && timeline.nameKnown ? 'timeline_opacity_' + self.safeId(timeline.name) : null;
 	},
 
 	layerOpacityVariableId(handle) {
@@ -490,11 +490,10 @@ module.exports = {
 		return list;
 	},
 
-	opacityPresets(category, timeline) {
+	opacityPresets(timeline) {
 		let self = this;
 		let presets = {};
 		presets['timeline_opacity_dial_' + timeline] = self.dialPreset(
-			category,
 			self.timelineName(timeline) + ' Opacity',
 			self.timelineOpacityVariableId(timeline),
 			'%',
@@ -509,7 +508,6 @@ module.exports = {
 			let options = { timeline: timeline };
 			options['layer_' + timeline] = layers[k];
 			presets['layer_opacity_dial_' + layers[k]] = self.dialPreset(
-				category,
 				self.LAYER_INFO[layers[k]].name + ' Opacity',
 				self.layerOpacityVariableId(layers[k]),
 				'%',

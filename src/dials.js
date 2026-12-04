@@ -1,9 +1,10 @@
-const { combineRgb } = require('@companion-module/base');
+import { combineRgb } from '@companion-module/base';
 
-// reply ids used by the dial requests, handled in Pixera.processReceivedData
-const ID_TIMELINE_GETLAYERS = 62;
-const ID_LAYER_GETNAME = 65;
-const ID_TIMELINE_GETLAYERSSELECTED = 68;
+// reply ids used by the dial requests, handled in Pixera.processReceivedData before its own ids;
+// the dials use 100-119 (opacity 103/104, transform 105-110), Pixera.js stays below 100
+const ID_TIMELINE_GETLAYERS = 100;
+const ID_LAYER_GETNAME = 101;
+const ID_TIMELINE_GETLAYERSSELECTED = 102;
 // a selection request that got no reply by then is sent again
 const SELECTION_RETRY = 1000;
 
@@ -11,8 +12,8 @@ const SELECTION_RETRY = 1000;
 const SELECTED = -1;
 // the selected timelines are polled every 100ms; their selected layers don't need to be asked that often
 const SELECTION_POLL_INTERVAL = 250;
-const DIAL_CATEGORY = 'Dials (Stream Deck+)';
-const DISPLAY_CATEGORY = 'Displays (Stream Deck+)';
+const DIAL_GROUP = 'Dials (Stream Deck+)';
+const DISPLAY_GROUP = 'Displays (Stream Deck+)';
 const COARSE_STYLE = { color: combineRgb(0, 0, 0), bgcolor: combineRgb(255, 140, 0) };
 
 // a poll reply that left Pixera before our last set would snap the value back,
@@ -58,7 +59,7 @@ function safeId(name) {
 
 // shared by the opacity and transform dials: discovery of timelines and layers,
 // fine/coarse sensitivity, value caching, variables and Stream Deck+ presets
-module.exports = {
+export default {
 	LOCAL_CHANGE_HOLD: LOCAL_CHANGE_HOLD,
 
 	safeId: safeId,
@@ -84,7 +85,6 @@ module.exports = {
 		self.SELECTED_FIRST = null;
 		self.SELECTION_LAST_POLL = 0;
 		self.SELECTION_LAST_TIMELINES = null;
-		clearTimeout(self.DIAL_REFRESH_TIMER);
 		self.stopFades();
 		self.resetOpacityState();
 		self.resetTransformState();
@@ -162,10 +162,10 @@ module.exports = {
 							id: 'target',
 							default: 'layer_opacity',
 							choices: VALUE_TARGETS.map((target) => ({ id: target.id, label: target.label })),
+							// the fields below show or hide by it
+							disableAutoExpression: true,
 						},
-						...self.timelineLayerOptions(
-							(options, data) => options.target != 'timeline_opacity' && options.timeline == data.timeline
-						),
+						...self.timelineLayerOptions("$(options:target) != 'timeline_opacity'"),
 						{
 							type: 'dropdown',
 							label: 'Axis',
@@ -177,7 +177,8 @@ module.exports = {
 								{ id: 'Z', label: 'Z' },
 								{ id: 'all', label: 'X and Y (size)' },
 							],
-							isVisible: (options) => ['position', 'scale', 'rotation'].includes(options.target),
+							isVisibleExpression:
+								"$(options:target) == 'position' || $(options:target) == 'scale' || $(options:target) == 'rotation'",
 						},
 						{
 							type: 'textinput',
@@ -200,8 +201,9 @@ module.exports = {
 	},
 
 	// options for increase/decrease: one step for fine, one for coarse, and the dial they follow
+	// (the action's mode dropdown needs disableAutoExpression for this)
 	stepOptions(unit, fineDefault, coarseDefault) {
-		let isStep = (options) => options.mode == 'increase' || options.mode == 'decrease';
+		let isStep = "$(options:mode) == 'increase' || $(options:mode) == 'decrease'";
 		return [
 			{
 				type: 'number',
@@ -211,7 +213,7 @@ module.exports = {
 				min: 0,
 				max: 100000,
 				step: 0.001,
-				isVisible: isStep,
+				isVisibleExpression: isStep,
 			},
 			{
 				type: 'number',
@@ -221,14 +223,14 @@ module.exports = {
 				min: 0,
 				max: 100000,
 				step: 0.001,
-				isVisible: isStep,
+				isVisibleExpression: isStep,
 			},
 			{
 				type: 'textinput',
 				label: 'Dial Name (for Fine/Coarse switching)',
 				id: 'dial',
 				default: 'dial1',
-				isVisible: isStep,
+				isVisibleExpression: isStep,
 			},
 		];
 	},
@@ -351,16 +353,13 @@ module.exports = {
 		return 'dial_' + safeId(dial) + '_sensitivity';
 	},
 
-	// timelines without the "Selected Timeline" and empty placeholder entries
+	// timelines whose name is known, without the "Selected Timeline" entry
 	dialTimelineChoices() {
 		let self = this;
-		let choices = [];
-		for (let i = 0; i < self.CHOICES_TIMELINEFEEDBACK.length; i++) {
-			let timeline = self.CHOICES_TIMELINEFEEDBACK[i];
-			if (timeline['name'] === '0') continue; //attributes not received yet
-			choices.push({ id: timeline['handle'], label: timeline['name'] });
-		}
-		return choices;
+		return self
+			.getTimelines()
+			.filter((timeline) => timeline.nameKnown)
+			.map((timeline) => ({ id: timeline.handle, label: timeline.name }));
 	},
 
 	layerChoices(timelineHandle) {
@@ -372,7 +371,8 @@ module.exports = {
 		}));
 	},
 
-	// a Timeline dropdown, then one Layer dropdown per timeline of which only the chosen one shows
+	// a Timeline dropdown, then one Layer dropdown per timeline of which only the chosen one shows;
+	// visibleWhen: an extra expression the layer dropdowns need to show (fields it uses need disableAutoExpression)
 	timelineLayerOptions(visibleWhen) {
 		let self = this;
 		let timelines = self.dialTimelineChoices();
@@ -383,6 +383,8 @@ module.exports = {
 				id: 'timeline',
 				default: timelines.length > 0 ? timelines[0].id : SELECTED,
 				choices: timelines.concat([{ id: SELECTED, label: 'Selected Timeline(s)' }]),
+				// picks which Layer dropdown shows
+				disableAutoExpression: true,
 			},
 		];
 		let selectedLayer = { id: SELECTED, label: 'Selected Layer(s)' };
@@ -395,9 +397,8 @@ module.exports = {
 				id: 'layer_' + timelines[i].id,
 				default: choices.length > 1 ? choices[1].id : SELECTED,
 				choices: choices,
-				// isVisible is sent to the UI as source, so the timeline comes in through isVisibleData
-				isVisible: visibleWhen || ((options, data) => options.timeline == data.timeline),
-				isVisibleData: { timeline: timelines[i].id },
+				isVisibleExpression:
+					'$(options:timeline) == ' + timelines[i].id + (visibleWhen ? ' && (' + visibleWhen + ')' : ''),
 			});
 		}
 		return options;
@@ -477,26 +478,32 @@ module.exports = {
 		return list;
 	},
 
+	// the selected_* variables of the dials; selected_timeline is kept by variables.js
+	selectionVariables() {
+		let self = this;
+		let layers = self.selectedLayerList();
+		return Object.assign(
+			{
+				selected_layer:
+					layers.length > 0
+						? layers.map((l) => (self.LAYER_INFO[l] ? self.LAYER_INFO[l].name : 'Layer ' + l)).join(', ')
+						: '-',
+				selected_layer_count: layers.length,
+			},
+			self.selectedValueVariables()
+		);
+	},
+
 	updateSelectionVariables() {
 		let self = this;
-		let timelines = self.SELECTEDTIMELINES || [];
 		let layers = self.selectedLayerList();
 		let first = layers.length > 0 ? layers[0] : null;
-		let values = {
-			selected_timeline: timelines.length > 0 ? timelines.map((t) => self.timelineName(t)).join(', ') : '-',
-			selected_layer:
-				layers.length > 0
-					? layers.map((l) => (self.LAYER_INFO[l] ? self.LAYER_INFO[l].name : 'Layer ' + l)).join(', ')
-					: '-',
-			selected_layer_count: layers.length,
-		};
 		if (first !== self.SELECTED_FIRST) {
 			self.SELECTED_FIRST = first;
 			// read the new layer's values right away instead of waiting for the next poll
 			if (first != null) self.requestSelectedValues();
 		}
-		Object.assign(values, self.selectedValueVariables());
-		self.setVariableValues(values);
+		self.setVariableValues(self.selectionVariables());
 		self.checkFeedbacks('dial_value');
 	},
 
@@ -542,21 +549,15 @@ module.exports = {
 	// layers can be added or renamed in Pixera at any time
 	refreshTimelineLayers() {
 		let self = this;
-		for (let i = 0; i < self.CHOICES_TIMELINEFEEDBACK.length; i++) {
-			self.requestTimelineLayers(self.CHOICES_TIMELINEFEEDBACK[i]['handle']);
+		for (let timeline of self.getTimelines()) {
+			self.requestTimelineLayers(timeline.handle);
 		}
 	},
 
-	// discovery replies arrive one by one, rebuild the definitions once they settle
+	// discovery replies arrive one by one; variables.js rebuilds all definitions once they settle
 	scheduleDialRefresh() {
 		let self = this;
-		clearTimeout(self.DIAL_REFRESH_TIMER);
-		self.DIAL_REFRESH_TIMER = setTimeout(() => {
-			self.updateActions();
-			self.initFeedbacks();
-			self.updateDialVariableDefinitions();
-			self.updateDialPresets();
-		}, 200);
+		self.scheduleRefresh();
 	},
 
 	pollDials() {
@@ -712,12 +713,8 @@ module.exports = {
 
 	timelineName(handle) {
 		let self = this;
-		for (let i = 0; i < self.CHOICES_TIMELINEFEEDBACK.length; i++) {
-			if (self.CHOICES_TIMELINEFEEDBACK[i]['handle'] == handle) {
-				return self.CHOICES_TIMELINEFEEDBACK[i]['name'];
-			}
-		}
-		return 'Timeline ' + handle;
+		let timeline = self.findTimelineByHandle(handle);
+		return timeline && timeline.nameKnown ? timeline.name : 'Timeline ' + handle;
 	},
 
 	layerName(handle) {
@@ -734,18 +731,18 @@ module.exports = {
 		return 'layer_' + safeId(self.timelineName(info.timeline)) + '_' + safeId(info.name);
 	},
 
-	updateDialVariableDefinitions() {
+	// [{variableId, name}] and their current values, added to the definitions by variables.js
+	dialVariableDefinitions() {
 		let self = this;
 		let definitions = [
 			{ variableId: 'dial_last_name', name: 'Dial: last changed timeline/layer parameter' },
 			{ variableId: 'dial_last_value', name: 'Dial: last changed value' },
-			{ variableId: 'selected_timeline', name: 'Selected timeline(s) in Pixera' },
 			{ variableId: 'selected_layer', name: 'Selected layer(s) in Pixera' },
 			{ variableId: 'selected_layer_count', name: 'Number of selected layers' },
 			...self.selectedOpacityDefinitions(),
 			...self.selectedTransformDefinitions(),
 		];
-		let values = {};
+		let values = self.selectionVariables();
 		for (let dial in self.DIAL_SENSITIVITY) {
 			let id = self.dialVariableId(dial);
 			definitions.push({ variableId: id, name: 'Dial Sensitivity: ' + dial });
@@ -763,14 +760,13 @@ module.exports = {
 		};
 		add(self.opacityVariables());
 		add(self.transformVariables());
-		self.setVariableDefinitions(definitions);
-		self.setVariableValues(values);
+		return { definitions: definitions, values: values };
 	},
 
 	SELECTED: SELECTED,
 
 	// title: first line on the display, defaults to the preset name
-	dialPreset(category, name, variable, unit, dial, actionId, options, fine, coarse, title) {
+	dialPreset(name, variable, unit, dial, actionId, options, fine, coarse, title) {
 		let self = this;
 		let step = (mode) => [
 			{
@@ -783,8 +779,7 @@ module.exports = {
 		];
 		let valueOptions = self.dialValueOptions(actionId, options, dial);
 		return {
-			type: 'button',
-			category: category,
+			type: 'simple',
 			name: name,
 			style: {
 				text:
@@ -796,7 +791,7 @@ module.exports = {
 				bgcolor: combineRgb(0, 0, 0),
 				show_topbar: false,
 			},
-			options: { rotaryActions: true },
+			// Companion turns on the rotary actions because the steps have rotate_left/rotate_right
 			// per button value text; the style text above is only the fallback
 			feedbacks: valueOptions ? [{ feedbackId: 'dial_value', options: valueOptions }] : [],
 			steps: [
@@ -811,13 +806,12 @@ module.exports = {
 		};
 	},
 
-	selectedLayerPresets(category) {
+	selectedLayerPresets() {
 		let self = this;
 		let presets = {};
 		let options = { timeline: SELECTED };
 		options['layer_' + SELECTED] = SELECTED;
 		presets['selected_opacity_dial'] = self.dialPreset(
-			category,
 			'Selected Opacity',
 			'selected_opacity',
 			'%',
@@ -828,7 +822,7 @@ module.exports = {
 			10,
 			'$(' + self.label + ':selected_layer) Opacity'
 		);
-		return Object.assign(presets, self.selectedTransformPresets(category));
+		return Object.assign(presets, self.selectedTransformPresets());
 	},
 
 	// a plain button showing what the dial shows, orange on the coarse step; pressing it switches too
@@ -836,9 +830,7 @@ module.exports = {
 		let toggle = dial.steps[0].down;
 		let result = {};
 		result[id + '_display'] = {
-			type: 'button',
-			// displays get their own categories next to the dials
-			category: dial.category.replace(DIAL_CATEGORY, DISPLAY_CATEGORY),
+			type: 'simple',
 			name: dial.name + ' (display below dial)',
 			style: Object.assign({}, dial.style),
 			feedbacks: dial.feedbacks.concat([
@@ -850,12 +842,11 @@ module.exports = {
 	},
 
 	// buttons that only show things, e.g. for the display strip of a Stream Deck+ XL
-	displayPresets(category) {
+	displayPresets() {
 		let self = this;
 		let v = (id) => '$(' + self.label + ':' + id + ')';
 		let display = (name, text, feedbacks, down) => ({
-			type: 'button',
-			category: category,
+			type: 'simple',
 			name: name,
 			style: {
 				text: text,
@@ -888,26 +879,43 @@ module.exports = {
 		return presets;
 	},
 
-	updateDialPresets() {
+	// the dial presets, for presets.js to put into its structure: a Dials and a Displays group per
+	// timeline (timelineGroups, by timeline handle) and a section for the layer selected in Pixera
+	dialPresetDefinitions() {
 		let self = this;
 		let presets = {};
+		// every dial gets a display button to put below it (e.g. the display strip of a Stream Deck+ XL)
+		let groups = (key, dials) => {
+			let dialIds = [];
+			let displayIds = [];
+			for (let id in dials) {
+				presets[id] = dials[id];
+				dialIds.push(id);
+				Object.assign(presets, self.dialDisplayPreset(id, dials[id]));
+				displayIds.push(id + '_display');
+			}
+			return [
+				{ id: key + '_dials', type: 'simple', name: DIAL_GROUP, presets: dialIds },
+				{ id: key + '_displays', type: 'simple', name: DISPLAY_GROUP, presets: displayIds },
+			];
+		};
+		let timelineGroups = {};
 		let timelines = self.dialTimelineChoices();
 		for (let i = 0; i < timelines.length; i++) {
 			let timeline = timelines[i].id;
-			let category = DIAL_CATEGORY + ': ' + timelines[i].label;
-			Object.assign(presets, self.opacityPresets(category, timeline));
+			let dials = self.opacityPresets(timeline);
 			let layers = self.TIMELINE_LAYERS[timeline] || [];
 			for (let k = 0; k < layers.length; k++) {
-				Object.assign(presets, self.transformPresets(category, timeline, layers[k]));
+				Object.assign(dials, self.transformPresets(timeline, layers[k]));
 			}
+			timelineGroups[timeline] = groups('tl_' + timeline, dials);
 		}
-		// whatever is selected in Pixera, shown through the "last changed" variables
-		Object.assign(presets, self.selectedLayerPresets(DIAL_CATEGORY + ': Selected Layer'));
-		// every dial gets a display button to put below it (e.g. the display strip of a Stream Deck+ XL)
-		for (let id in presets) {
-			Object.assign(presets, self.dialDisplayPreset(id, presets[id]));
-		}
-		Object.assign(presets, self.displayPresets(DISPLAY_CATEGORY + ': Selected Layer'));
-		self.setPresetDefinitions(presets);
+		// whatever is selected in Pixera
+		let selected = groups('selected_layer', self.selectedLayerPresets());
+		let displays = self.displayPresets();
+		Object.assign(presets, displays);
+		selected[1].presets.push(...Object.keys(displays));
+		let sections = [{ id: 'selected_layer', name: 'Selected Layer (Stream Deck+)', definitions: selected }];
+		return { presets: presets, timelineGroups: timelineGroups, sections: sections };
 	},
 };
