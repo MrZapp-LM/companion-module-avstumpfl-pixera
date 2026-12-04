@@ -44,7 +44,8 @@ Nativ implementation using Pixera JSON/TCP Api
 ** Stream Deck+ Dials
 * Put an Adjust action with Decrease on rotate left and Increase on rotate right
 * Put Dial Sensitivity on press to switch between the fine and coarse step; give the dial the same Dial Name in all its actions
-* Acceleration: the max. step multiplier when turning fast (1 = off, presets use 10); it follows the time between ticks, from none at 250 ms or slower to the full multiplier at 30 ms, and multiplies the fine or coarse step
+* Turning moves a target value; Pixera gets a smooth fade towards it (updated every 20 ms), also while you keep turning. Set to Value and Toggle still jump right away
+* Turning fast moves up to 3 steps per tick (fixed, no setting), from none at 250 ms or slower between ticks to the full 3x at 30 ms
 * Presets: Dials (Stream Deck+) has ready-made dials per timeline: timeline opacity, and per layer opacity, position X/Y, size and rotation Z, plus a set of dials for the selected layer
 * Dial presets show their own value through the Dial Value feedback
 * Every dial preset has a matching display preset for the button below it (e.g. the display strip of a Stream Deck+ XL), under Displays (Stream Deck+): same value text, orange on the coarse step, press switches fine/coarse

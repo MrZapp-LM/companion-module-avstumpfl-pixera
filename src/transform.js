@@ -18,6 +18,9 @@ const AXES = ['X', 'Y', 'Z'];
 const AXIS_NAMES = { X: 'X', Y: 'Y', Z: 'Z', W: 'X', H: 'Y', D: 'Z', WIDTH: 'X', HEIGHT: 'Y', DEPTH: 'Z' };
 const UNIFORM_AXES = ['X', 'Y'];
 
+// a fade is done when it is this close to its target, the same as values are rounded to
+const PRECISION = 0.001;
+
 const MODE_CHOICES = [
 	{ id: 'set', label: 'Set to value' },
 	{ id: 'increase', label: 'Increase by step' },
@@ -175,7 +178,7 @@ module.exports = {
 			self.requestTransform(state);
 			return;
 		}
-		self.setTransform(state, op.mode == 'set' ? op.value : state.value + op.value);
+		self.setTransform(state, op.mode == 'set' ? op.value : state.value + op.value, op.mode != 'set');
 	},
 
 	// size is in absolute pixels, so the step goes on x and y follows by the same factor;
@@ -216,30 +219,58 @@ module.exports = {
 				factor != null ? value * factor : op.mode == 'set' ? op.value : value + op.value
 			);
 		}
+		let fade = pending.every((op) => op.mode != 'set');
 		for (let i = 0; i < states.length; i++) {
-			if (round(values[i]) !== states[i].value) self.setTransform(states[i], values[i]);
+			if (round(values[i]) !== states[i].value) self.setTransform(states[i], values[i], fade);
 		}
 		return true;
 	},
 
-	setTransform(state, value) {
+	// state.value is where the dial wants to be; with fade the value sent to Pixera glides there
+	setTransform(state, value, fade) {
 		let self = this;
+		let from = state.value;
 		state.value = round(value);
 		state.localAt = Date.now();
 		let node = self.sizeNode(state);
+		let send;
+		let flush = null;
 		if (node) {
-			// Param.setValue takes the size as a scale factor; Node.setValues takes the pixels the UI shows
+			// Param.setValue takes the size as a scale factor; Node.setValues takes the pixels the UI shows;
+			// x and y of a uniform size fade together and go out in one Node.setValues per frame
 			let layerParams = self.LAYER_PARAMS[state.layer];
-			layerParams.scaleValues[layerParams.index[state.kind + ':' + state.axis]] = state.value;
-			self.pixera.sendParams(0, 'Pixera.Timelines.Node.setValues', {
-				handle: node,
-				values: layerParams.scaleValues.slice(),
-			});
+			let index = layerParams.index[state.kind + ':' + state.axis];
+			send = (sent) => {
+				state.localAt = Date.now();
+				layerParams.scaleValues[index] = round(sent);
+			};
+			if (!layerParams.flushScale) {
+				layerParams.flushScale = () => {
+					if (!layerParams.nodes.scale || !Array.isArray(layerParams.scaleValues)) return;
+					self.pixera.sendParams(0, 'Pixera.Timelines.Node.setValues', {
+						handle: layerParams.nodes.scale,
+						values: layerParams.scaleValues.slice(),
+					});
+				};
+			}
+			flush = layerParams.flushScale;
 		} else {
-			self.pixera.sendParams(0, 'Pixera.Timelines.Param.setValue', {
-				handle: self.transformParam(state),
-				value: state.value,
-			});
+			let param = self.transformParam(state);
+			send = (sent) => {
+				state.localAt = Date.now();
+				self.pixera.sendParams(0, 'Pixera.Timelines.Param.setValue', {
+					handle: param,
+					value: round(sent),
+				});
+			};
+		}
+		let key = 'transform:' + state.layer + ':' + state.kind + ':' + state.axis;
+		if (fade) {
+			self.fadeTo(key, from, state.value, PRECISION, send, flush);
+		} else {
+			self.cancelFade(key);
+			send(state.value);
+			if (flush) flush();
 		}
 		self.transformChanged(state, false);
 	},
@@ -390,7 +421,18 @@ module.exports = {
 					if (!layerParams.scaleValues) {
 						self.log('info', self.layerName(node.layer) + ': ' + node.name + ' values ' + JSON.stringify(result));
 					}
-					layerParams.scaleValues = result.map((value) => parseFloat(value));
+					let values = result.map((value) => parseFloat(value));
+					// an axis the dial is still fading keeps the value we sent last, or the next
+					// Node.setValues would move it back for a frame
+					for (let i = 0; i < AXES.length && layerParams.scaleValues; i++) {
+						let state = self.TRANSFORM_VALUES[node.layer + ':scale:' + AXES[i]];
+						let index = layerParams.index['scale:' + AXES[i]];
+						if (state && index != null && index < values.length && index < layerParams.scaleValues.length
+							&& Date.now() - state.localAt < self.LOCAL_CHANGE_HOLD) {
+							values[index] = layerParams.scaleValues[index];
+						}
+					}
+					layerParams.scaleValues = values;
 					for (let i = 0; i < AXES.length; i++) {
 						let state = self.TRANSFORM_VALUES[node.layer + ':scale:' + AXES[i]];
 						let index = layerParams.index['scale:' + AXES[i]];
@@ -432,10 +474,12 @@ module.exports = {
 			if (state.kind == 'scale') self.flushUniformScale(state.layer);
 			return;
 		}
+		// the steps that waited fade from the value just read
+		state.value = round(value);
 		for (let i = 0; i < pending.length; i++) {
 			value = pending[i].mode == 'set' ? pending[i].value : value + pending[i].value;
 		}
-		self.setTransform(state, value);
+		self.setTransform(state, value, pending.every((op) => op.mode != 'set'));
 	},
 
 	// value text for the dial_value feedback, "x x y" for the size of both axes

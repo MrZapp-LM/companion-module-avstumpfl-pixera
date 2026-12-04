@@ -19,6 +19,9 @@ const COMPARE_CHOICES = [
 	{ id: 'lt', label: 'Less than' },
 ];
 
+// a fade is done when it is this close to its target (0.01%)
+const PRECISION = 0.0001;
+
 function clamp01(value) {
 	return Math.min(1, Math.max(0, value));
 }
@@ -251,18 +254,30 @@ module.exports = {
 			self.requestTimelineOpacity(handle);
 			return;
 		}
-		self.setTimelineOpacity(handle, self.applyOpacityOperation(state.opacity, op));
+		self.setTimelineOpacity(handle, self.applyOpacityOperation(state.opacity, op), op.mode == 'step');
 	},
 
-	setTimelineOpacity(handle, value) {
+	// state.opacity is where the dial wants to be; with fade the value sent to Pixera glides there
+	setTimelineOpacity(handle, value, fade) {
 		let self = this;
 		let state = self.timelineOpacityState(handle);
+		let from = state.opacity;
 		state.opacity = value;
 		state.localAt = Date.now();
-		self.pixera.sendParams(0, 'Pixera.Timelines.Timeline.setOpacity', {
-			handle: handle,
-			value: value,
-		});
+		let send = (sent) => {
+			state.localAt = Date.now();
+			self.pixera.sendParams(0, 'Pixera.Timelines.Timeline.setOpacity', {
+				handle: handle,
+				value: sent,
+			});
+		};
+		let key = 'timeline_opacity:' + handle;
+		if (fade) {
+			self.fadeTo(key, from, value, PRECISION, send);
+		} else {
+			self.cancelFade(key);
+			send(value);
+		}
 		self.opacityChanged(self.timelineOpacityVariableId(handle), self.timelineName(handle), value);
 	},
 
@@ -286,18 +301,29 @@ module.exports = {
 			self.requestLayerOpacity(handle);
 			return;
 		}
-		self.setLayerOpacity(handle, self.applyOpacityOperation(state.opacity, op));
+		self.setLayerOpacity(handle, self.applyOpacityOperation(state.opacity, op), op.mode == 'step');
 	},
 
-	setLayerOpacity(handle, value) {
+	setLayerOpacity(handle, value, fade) {
 		let self = this;
 		let state = self.layerOpacityState(handle);
+		let from = state.opacity;
 		state.opacity = value;
 		state.localAt = Date.now();
-		self.pixera.sendParams(0, 'Pixera.Timelines.Layer.setOpacity', {
-			handle: handle,
-			value: value,
-		});
+		let send = (sent) => {
+			state.localAt = Date.now();
+			self.pixera.sendParams(0, 'Pixera.Timelines.Layer.setOpacity', {
+				handle: handle,
+				value: sent,
+			});
+		};
+		let key = 'layer_opacity:' + handle;
+		if (fade) {
+			self.fadeTo(key, from, value, PRECISION, send);
+		} else {
+			self.cancelFade(key);
+			send(value);
+		}
 		self.opacityChanged(self.layerOpacityVariableId(handle), self.layerName(handle) + ' Opacity', value);
 		self.selectedLayerValueChanged(handle);
 	},
@@ -365,10 +391,12 @@ module.exports = {
 			}
 			return;
 		}
+		// the steps that waited fade from the value just read
+		state.opacity = value;
 		for (let i = 0; i < pending.length; i++) {
 			value = self.applyOpacityOperation(value, pending[i]);
 		}
-		apply(value);
+		apply(value, pending.every((op) => op.mode == 'step'));
 	},
 
 	// returns true when the reply id belongs to the opacity requests
@@ -382,7 +410,7 @@ module.exports = {
 					self.opacityReply(
 						self.LAYER_OPACITY[handle],
 						jsonData.result,
-						(value) => self.setLayerOpacity(handle, value),
+						(value, fade) => self.setLayerOpacity(handle, value, fade),
 						(value) => {
 							self.opacityChanged(self.layerOpacityVariableId(handle), self.layerName(handle) + ' Opacity', value, true);
 							self.selectedLayerValueChanged(handle);
@@ -395,7 +423,7 @@ module.exports = {
 					self.opacityReply(
 						self.TIMELINE_OPACITY[handle],
 						jsonData.result,
-						(value) => self.setTimelineOpacity(handle, value),
+						(value, fade) => self.setTimelineOpacity(handle, value, fade),
 						(value) =>
 							self.opacityChanged(self.timelineOpacityVariableId(handle), self.timelineName(handle), value, true)
 					);

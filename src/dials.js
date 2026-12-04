@@ -23,10 +23,16 @@ const POLL_MIN_INTERVAL = 250;
 
 // fast turning multiplies the step by how quickly the ticks of a dial come in (the surface may drop
 // ticks when turning fast, so the speed is taken from the time between them): ticks ACCEL_FAST
-// apart get the full factor, ACCEL_SLOW and slower none, with a curve in between that keeps slow
+// apart get ACCEL_MAX, ACCEL_SLOW and slower none, with a curve in between that keeps slow
 // turns precise
 const ACCEL_FAST = 30;
 const ACCEL_SLOW = 250;
+const ACCEL_MAX = 3;
+
+// a dial tick only moves the target; the value sent to Pixera follows it smoothly, FADE_FRAME ms
+// per update, and trails a steady turn by about FADE_TIME seconds (critically damped, no overshoot)
+const FADE_FRAME = 20;
+const FADE_TIME = 0.08;
 
 const SENSITIVITY_CHOICES = [
 	{ id: 'toggle', label: 'Toggle fine/coarse' },
@@ -79,6 +85,7 @@ module.exports = {
 		self.SELECTION_LAST_POLL = 0;
 		self.SELECTION_LAST_TIMELINES = null;
 		clearTimeout(self.DIAL_REFRESH_TIMER);
+		self.stopFades();
 		self.resetOpacityState();
 		self.resetTransformState();
 	},
@@ -223,15 +230,6 @@ module.exports = {
 				default: 'dial1',
 				isVisible: isStep,
 			},
-			{
-				type: 'number',
-				label: 'Acceleration: max. step multiplier when turning fast (1 = off)',
-				id: 'accel',
-				default: 10,
-				min: 1,
-				max: 100,
-				isVisible: isStep,
-			},
 		];
 	},
 
@@ -245,11 +243,9 @@ module.exports = {
 		return (Math.abs(step) || 0) * self.accelerationFactor(opt);
 	},
 
-	// how many steps one tick is worth right now; actions saved before acceleration existed stay at 1
+	// how many steps one tick is worth right now
 	accelerationFactor(opt) {
 		let self = this;
-		let max = parseFloat(opt.accel);
-		if (isNaN(max) || max <= 1) return 1;
 		if (!self.DIAL_ACCEL) self.DIAL_ACCEL = {};
 		let key = (opt.dial + '').trim() || 'default';
 		let now = Date.now();
@@ -265,9 +261,83 @@ module.exports = {
 		state.at = now;
 		let speed = Math.min(1, Math.max(0, (ACCEL_SLOW - state.gap) / (ACCEL_SLOW - ACCEL_FAST)));
 		// whole multiples keep pixel and degree steps on whole numbers
-		return Math.round(1 + (Math.min(max, 100) - 1) * speed * speed);
+		return Math.round(1 + (ACCEL_MAX - 1) * speed * speed);
 	},
 
+	// moves what Pixera gets from `from` towards `target`; a fade already running for this key keeps
+	// its current value and speed and just heads for the new target, so ticks that come in while
+	// turning blend into one movement. apply(value) sends one value, flush (optional, called once
+	// per frame for all fades sharing it) sends what apply collected. precision: when it is done.
+	fadeTo(key, from, target, precision, apply, flush) {
+		let self = this;
+		let fade = self.DIAL_FADES[key];
+		if (!fade) {
+			if (from == null || Math.abs(target - from) <= precision) {
+				// nothing to fade: send the value right away
+				apply(target);
+				if (flush) flush();
+				return;
+			}
+			fade = self.DIAL_FADES[key] = { value: from, velocity: 0 };
+		}
+		fade.target = target;
+		fade.precision = precision;
+		fade.apply = apply;
+		fade.flush = flush;
+		if (!self.DIAL_FADE_TIMER) {
+			self.DIAL_FADE_LAST = Date.now();
+			self.DIAL_FADE_TIMER = setInterval(() => self.fadeFrame(), FADE_FRAME);
+			// the first step goes out right after this tick (and its x/y partner) instead of a frame later
+			setImmediate(() => {
+				if (self.DIAL_FADE_TIMER) self.fadeFrame(FADE_FRAME / 1000);
+			});
+		}
+	},
+
+	// a set value replaces whatever the dial was fading to
+	cancelFade(key) {
+		let self = this;
+		delete self.DIAL_FADES[key];
+	},
+
+	stopFades() {
+		let self = this;
+		clearInterval(self.DIAL_FADE_TIMER);
+		self.DIAL_FADE_TIMER = null;
+		self.DIAL_FADES = {};
+	},
+
+	fadeFrame(dt) {
+		let self = this;
+		let now = Date.now();
+		if (dt == null) dt = Math.min(0.1, Math.max(0.001, (now - self.DIAL_FADE_LAST) / 1000));
+		self.DIAL_FADE_LAST = now;
+		let omega = 2 / FADE_TIME;
+		let x = omega * dt;
+		let decay = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
+		let flushes = [];
+		for (let key in self.DIAL_FADES) {
+			let fade = self.DIAL_FADES[key];
+			// critically damped spring towards the target, the speed carries over when the target moves
+			let change = fade.value - fade.target;
+			let temp = (fade.velocity + omega * change) * dt;
+			fade.velocity = (fade.velocity - omega * temp) * decay;
+			let value = fade.target + (change + temp) * decay;
+			let passed = change < 0 ? value > fade.target : value < fade.target;
+			if (passed || Math.abs(value - fade.target) <= fade.precision) {
+				value = fade.target;
+				delete self.DIAL_FADES[key];
+			}
+			fade.value = value;
+			fade.apply(value);
+			if (fade.flush && !flushes.includes(fade.flush)) flushes.push(fade.flush);
+		}
+		for (let i = 0; i < flushes.length; i++) flushes[i]();
+		if (Object.keys(self.DIAL_FADES).length == 0) {
+			clearInterval(self.DIAL_FADE_TIMER);
+			self.DIAL_FADE_TIMER = null;
+		}
+	},
 
 	registerDial(dial) {
 		let self = this;
@@ -706,7 +776,7 @@ module.exports = {
 			{
 				actionId: actionId,
 				options: Object.assign(
-					{ mode: mode, value: 0, step_fine: fine, step_coarse: coarse, dial: dial, accel: 10 },
+					{ mode: mode, value: 0, step_fine: fine, step_coarse: coarse, dial: dial },
 					options
 				),
 			},

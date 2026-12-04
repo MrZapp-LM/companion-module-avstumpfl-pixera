@@ -134,6 +134,7 @@ class Pixera {
 		clearInterval(self.retry_interval);
 		clearInterval(self.getSelectedTimelines);
 		clearInterval(this.watchdog);
+		self.stopFades();
 		if (this.socket) {
 			this.socket.destroy();
 			delete this.socket;
